@@ -1,7 +1,7 @@
 {
   "slug": "dominic-studio_RackPlugin",
   "name": "Rack Plugin",
-  "version": "2.0.0",
+  "version": "2.3.0",
   "license": "GPL-3.0-or-later",
   "brand": "Dominic.studio",
   "author": "Dominic Harrison",
@@ -25,9 +25,13 @@
     {
       "slug": "beatSlicer",
       "name": "beatSlicer",
-      "description": "A beatslicer module with quantiser for quick loop-sketch workflow",
+      "description": "Stereo loop recorder and transient slicer with per-slice pitch detection, Scala/TUN tuning import, interactive microtonal pitch editing, double-click slice editing, CV slice selection, triggered playback, stretch/reverse and waveform display.",
       "tags": [
-        "sequencer"
+        "sampler",
+        "sequencer",
+        "audio",
+        "pitch",
+        "tuning"
       ]
     }
   ]
