@@ -375,10 +375,10 @@
     <rect
        style="display:inline;opacity:0.98;fill:#ffff00;fill-opacity:1;stroke:#ffff00;stroke-width:0.132292"
        id="WAVEFORM_DISPLAY"
-       width="164.04167"
-       height="105.83333"
-       x="68.791664"
-       y="10.583333"
+       width="160.84248"
+       height="104.0064"
+       x="70.014865"
+       y="11.651055"
        inkscape:label="WAVEFORM_DISPLAY" />
     <!-- AUDIO_OUTPUT_RIGHT -->
     <circle
