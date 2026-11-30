@@ -122,6 +122,7 @@ static const double kZoomPerNotch = 1.35;
 }  // namespace
 
 int BSLedDisplay::modsOverride = -1;
+int BSLedDisplay::playKeyOverride = -1;
 
 BSLedDisplay::BSLedDisplay() {}
 
@@ -846,6 +847,7 @@ void BSLedDisplay::drawHelp(const rack::widget::Widget::DrawArgs& args) {
     NVGcontext* vg = args.vg;
     static const char* const kLines[][2] = {
         {"TAB / SHIFT+TAB", "next / previous slice"},
+        {"SPACE", "play the selected slice"},
         {"1  2  3", "one-shot / repeat / ping-pong"},
         {"A", "add a slice at the pointer"},
         {"X", "remove the selected slice"},
@@ -1072,6 +1074,12 @@ void BSLedDisplay::onHoverScroll(const rack::event::HoverScroll& e) {
 }
 
 void BSLedDisplay::onHoverKey(const rack::event::HoverKey& e) {
+    // Letting go of Space ends the slice it started (in the looping modes), whatever the modifier keys are by now.
+    if (module && playKeyDown && e.key == GLFW_KEY_SPACE && e.action == GLFW_RELEASE) {
+        stopPlayKey();
+        e.consume(this);
+        return;
+    }
     if (!module || (e.action != GLFW_PRESS && e.action != GLFW_REPEAT)) {
         rack::widget::TransparentWidget::onHoverKey(e);
         return;
@@ -1099,6 +1107,15 @@ void BSLedDisplay::onHoverKey(const rack::event::HoverKey& e) {
         module->selectNextSlice(shift ? -1 : 1);
         const size_t s = std::min(module->currentSlice.load(), count - 1);
         ensureVisible(module->getSliceStart(s), module->getSliceEnd(s));      // a zoomed view follows the selection
+    }
+    else if (e.key == GLFW_KEY_SPACE && hasSlices) {
+        // Space plays the selected slice, like a gate: down = high, up = low.  Only the first press counts, so the
+        // keyboard's auto-repeat (which arrives as GLFW_REPEAT) does not retrigger the slice.  The key is consumed
+        // either way, so Rack does not get it.
+        if (press && !playKeyDown) {
+            playKeyDown = true;
+            module->pressPlayKey();
+        }
     }
     else if (press && ((e.key >= GLFW_KEY_1 && e.key <= GLFW_KEY_3) || (e.key >= GLFW_KEY_KP_1 && e.key <= GLFW_KEY_KP_3))) {
         // Shift is allowed here: on some layouts (AZERTY, for one) the digits are typed with Shift.
@@ -1152,6 +1169,36 @@ void BSLedDisplay::onHoverKey(const rack::event::HoverKey& e) {
         e.consume(this);
     else
         rack::widget::TransparentWidget::onHoverKey(e);
+}
+
+// Does the keyboard itself say Space is still down?  (If the window cannot be asked - in the tests - the answer is
+// "yes", and only a release event ends the key.)
+bool BSLedDisplay::playKeyPhysicallyDown() const {
+    if (playKeyOverride >= 0)
+        return playKeyOverride != 0;
+    if (!APP || !APP->window || !APP->window->win)
+        return true;
+    return glfwGetKey(APP->window->win, GLFW_KEY_SPACE) == GLFW_PRESS;
+}
+
+void BSLedDisplay::stopPlayKey() {
+    if (!playKeyDown)
+        return;
+    playKeyDown = false;
+    if (module)
+        module->releasePlayKey();
+}
+
+// The key-up event only reaches the screen while the pointer is over it.  If Space was let go somewhere else the slice
+// would keep looping (Repeat, Ping pong) until the next press, so every frame the keyboard is asked as well.
+void BSLedDisplay::checkPlayKey() {
+    if (playKeyDown && !playKeyPhysicallyDown())
+        stopPlayKey();
+}
+
+void BSLedDisplay::step() {
+    rack::widget::TransparentWidget::step();
+    checkPlayKey();
 }
 
 void BSLedDisplay::onPathDrop(const rack::event::PathDrop& e) {

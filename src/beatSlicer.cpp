@@ -190,6 +190,7 @@ void BeatSlicer::onReset(const ResetEvent& e) {
     polyphony = 8;
     cvMode = CV_SPREAD;
     normaliseOnImport = true;
+    keyPlayHeld.store(false);
     resetRequested.store(true);
     lights[RECORD_LIGHT_LIGHT].setBrightness(0.f);
 }
@@ -1066,6 +1067,16 @@ void BeatSlicer::selectNextSlice(int step) {
     selectSlice(size_t(BSUtil::wrapIndex(int(currentSlice.load()) + step, int(count))));
 }
 
+// The Space key over the screen.  The audio thread plays the selected slice for every new press (see process()).
+void BeatSlicer::pressPlayKey() {
+    keyPlayHeld.store(true, std::memory_order_relaxed);
+    keyPlayCount.fetch_add(1, std::memory_order_release);
+}
+
+void BeatSlicer::releasePlayKey() {
+    keyPlayHeld.store(false, std::memory_order_relaxed);
+}
+
 // =========================================================================================================
 // Controls
 // =========================================================================================================
@@ -1354,7 +1365,7 @@ void BeatSlicer::process(const ProcessArgs& args) {
     const int settleSamples = std::max(1, int(double(rate) * kSliceCvSettleSeconds));
     const int triggerChannels = inputs[TRIGGER_INPUT_INPUT].isConnected() ? inputs[TRIGGER_INPUT_INPUT].getChannels() : 0;
     const int gateChannels = inputs[GATE_INPUT_INPUT].isConnected() ? inputs[GATE_INPUT_INPUT].getChannels() : 0;
-    bool gateHigh[DS::kLanes];
+    bool gateHigh[DS::kLanes + 1];
     for (int c = 0; c < DS::kLanes; ++c) {
         const bool t = c < triggerChannels && inputs[TRIGGER_INPUT_INPUT].getVoltage(c) > 1.f;
         const bool g = c < gateChannels && inputs[GATE_INPUT_INPUT].getVoltage(c) > 1.f;
@@ -1370,6 +1381,10 @@ void BeatSlicer::process(const ProcessArgs& args) {
         prevTrigger[c] = t;
         prevGate[c] = g;
     }
+    // The Space key is one more lane, with its own gate.  The press count is read BEFORE the held flag: the UI thread sets
+    // the flag first and then counts the press, so a press that is seen is always seen with its flag.
+    const uint32_t keyPresses = keyPlayCount.load(std::memory_order_acquire);
+    gateHigh[DS::kKeyLane] = keyPlayHeld.load(std::memory_order_relaxed);
 
     // ---- recording -------------------------------------------------------------------------------------------
     if (isRecording) {
@@ -1384,6 +1399,7 @@ void BeatSlicer::process(const ProcessArgs& args) {
         }
         for (int c = 0; c < DS::kLanes; ++c)
             laneArmed[c] = false;
+        keyPlaySeen = keyPresses;   // a key press while recording plays nothing, now or later
         outputs[AUDIO_OUTPUT_LEFT_OUTPUT].setVoltage(0.f);
         outputs[AUDIO_OUTPUT_RIGHT_OUTPUT].setVoltage(0.f);
         playbackActive.store(false, std::memory_order_relaxed);
@@ -1412,9 +1428,17 @@ void BeatSlicer::process(const ProcessArgs& args) {
             laneArmed[c] = false;
             startVoice(c, size_t(sliceIndexFromInputs(c, count)), 1, laneFromGate[c], laneFromGate[c] && gateHigh[c]);
         }
+        // The Space key plays the slice that is selected right now (the one the footer describes), at once: there is no
+        // CV to wait for.  The voice starts with its gate "held"; if the key has already been let go, the release check
+        // below ends it again in the looping modes, exactly as a very short gate would.
+        if (keyPresses != keyPlaySeen) {
+            keyPlaySeen = keyPresses;
+            startVoice(DS::kKeyLane, std::min(currentSlice.load(std::memory_order_relaxed), count - 1), 1, true, true);
+        }
     }
     else {
         lastCvSlice = -1;
+        keyPlaySeen = keyPresses;   // nothing to play
         for (int c = 0; c < DS::kLanes; ++c)
             laneArmed[c] = false;
     }

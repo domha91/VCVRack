@@ -24,8 +24,9 @@ namespace DominicStudio {
 // The most voices that can sound at once (the right-click menu offers 1, 2, 4, 8 and 16), and how many voice objects
 // exist: the extra ones let a voice that is being stolen or choked fade out while its replacement already plays.
 enum { kMaxPolyphony = 16, kVoiceSlots = 24 };
-// Trigger / gate cables are polyphonic; channel c starts slices on "lane" c.
-enum { kLanes = 16 };
+// Trigger / gate cables are polyphonic; channel c starts slices on "lane" c.  The Space key (which plays the selected
+// slice) has a lane of its own, kKeyLane, so it never interferes with what the cables are doing.
+enum { kLanes = 16, kKeyLane = 16 };
 // How the display shows the playheads of several voices at once.
 enum { kDisplayPlayheads = 8 };
 
@@ -125,6 +126,17 @@ struct BSLedDisplay : rack::widget::TransparentWidget {
 
     bool helpVisible = false;                // the keyboard help overlay (key H)
 
+    // ---- Playing the selected slice from the keyboard -----------------------
+    // Space acts like a gate: pressed = high, released = low (see BeatSlicer::pressPlayKey).  The release is delivered to
+    // onHoverKey() only while the pointer is still over the screen, so step() also asks the keyboard whether the key is
+    // really still down, and lets go if it is not.  Tests set playKeyOverride to 0 / 1 to say the key is up / down
+    // (-1 = ask the window).
+    bool playKeyDown = false;
+    static int playKeyOverride;
+    bool playKeyPhysicallyDown() const;
+    void stopPlayKey();
+    void checkPlayKey();
+
     BSLedDisplay();
     void drawLayer(const rack::widget::Widget::DrawArgs& args, int layer) override;
     void drawHeader(const rack::widget::Widget::DrawArgs& args);
@@ -140,6 +152,7 @@ struct BSLedDisplay : rack::widget::TransparentWidget {
     void onHoverScroll(const rack::event::HoverScroll& e) override;
     void onHoverKey(const rack::event::HoverKey& e) override;
     void onPathDrop(const rack::event::PathDrop& e) override;
+    void step() override;
 
     // What the waveform drawing keeps between frames.
     DominicStudio::WaveformPyramid pyramid;
@@ -222,6 +235,14 @@ struct BeatSlicer : rack::engine::Module {
     std::vector<float> pitchRatios;            // played / recorded frequency, derived from the above
     std::vector<float> sliceStretch;           // per-slice stretch, 0.25 .. 4
     std::atomic<size_t> currentSlice{0};
+
+    // Playing the selected slice from the keyboard (the Space key over the screen).  pressPlayKey() starts it and
+    // releasePlayKey() lets go, like a gate going high and then low; the UI thread calls both.  The audio thread notices
+    // a new press as a change of keyPlayCount and plays the slice that is selected at that moment, on lane kKeyLane.
+    void pressPlayKey();
+    void releasePlayKey();
+    std::atomic<uint32_t> keyPlayCount{0};     // how many times the key has been pressed
+    std::atomic<bool> keyPlayHeld{false};      // the key is down right now
 
     std::string currentScale = "12TET";
     std::string scaleName = "12TET";
@@ -372,6 +393,7 @@ private:
     bool laneArmed[DominicStudio::kLanes] = {};
     int laneDelay[DominicStudio::kLanes] = {};
     bool laneFromGate[DominicStudio::kLanes] = {};
+    uint32_t keyPlaySeen = 0;                                // the keyPlayCount the audio thread has dealt with
     float lastEngineRate = 0.f;
     int lastCvSlice = -1;                                    // the slice the knob / CV chose on the previous sample
     unsigned displayCounter = 0;
